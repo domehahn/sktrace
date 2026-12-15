@@ -1,0 +1,83 @@
+// Package testkit builds signed skrun receipts and skgate envelopes for tests.
+package testkit
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/domehahn/sktrace/pkg/receipt"
+)
+
+func Digest(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+
+type Signer struct {
+	Priv ed25519.PrivateKey
+	Pub  ed25519.PublicKey
+}
+
+func NewSigner() *Signer {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	return &Signer{Priv: priv, Pub: pub}
+}
+
+func (s *Signer) PubHex() string { return hex.EncodeToString(s.Pub) }
+
+func (s *Signer) KeyID() string {
+	h := sha256.Sum256(s.Pub)
+	return "sha256:" + hex.EncodeToString(h[:])
+}
+
+var T0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+// Receipt returns a valid unsigned receipt for the standard test run.
+func Receipt() receipt.Receipt {
+	return receipt.Receipt{
+		SchemaVersion: receipt.SchemaVersion, ExecutionID: "exec-1", ArtifactDigest: Digest("a"), DecisionID: "dec-1", AuthorizationID: "auth-1",
+		RunID: "run-1", AttemptID: "att-1", PolicyDigest: Digest("b"), IsolationBackend: "bubblewrap",
+		StartedAt: T0.Add(time.Minute), FinishedAt: T0.Add(time.Minute + 2500*time.Millisecond), Result: "SUCCESS",
+		DeniedActions: []receipt.DeniedAction{},
+	}
+}
+
+// SignReceipt signs exactly like skrun's receipt.Sign and returns the JSON.
+func (s *Signer) SignReceipt(r receipt.Receipt) []byte {
+	data, _ := r.CanonicalBytes()
+	r.SignatureAlgorithm = "ed25519"
+	r.Signature = hex.EncodeToString(ed25519.Sign(s.Priv, data))
+	b, _ := json.Marshal(r)
+	return b
+}
+
+func pae(t string, p []byte) []byte {
+	return append([]byte(fmt.Sprintf("DSSEv1 %d %s %d ", len(t), t, len(p))), p...)
+}
+
+// Envelope signs payload JSON as a DSSE envelope of the given type.
+func (s *Signer) Envelope(payloadType string, payload []byte) []byte {
+	sig := ed25519.Sign(s.Priv, pae(payloadType, payload))
+	b, _ := json.Marshal(map[string]any{"payloadType": payloadType, "payload": base64.StdEncoding.EncodeToString(payload),
+		"signatures": []map[string]string{{"keyid": s.KeyID(), "sig": base64.StdEncoding.EncodeToString(sig)}}})
+	return b
+}
+
+// Decision / Authorization payloads for the standard run (issued 10 minutes before T0+1min, valid 1h).
+func (s *Signer) DecisionPayload() map[string]any {
+	return map[string]any{"schema_version": "skgate.decision/v1", "decision_id": "dec-1", "decision": "ALLOW", "environment": "prod", "audience": "skrun",
+		"artifact_digest": Digest("a"), "package_digest": Digest("d"), "policy_name": "p", "policy_digest": Digest("b"),
+		"issued_at": T0.Add(-10 * time.Minute).Format(time.RFC3339), "expires_at": T0.Add(time.Hour).Format(time.RFC3339), "issued_by": "skgate", "key_id": s.KeyID()}
+}
+
+func (s *Signer) AuthorizationPayload() map[string]any {
+	return map[string]any{"schema_version": "skgate.execution-authorization/v1", "authorization_id": "auth-1", "decision_id": "dec-1", "audience": "skrun",
+		"environment": "prod", "artifact_digest": Digest("a"), "package_digest": Digest("d"), "policy_digest": Digest("b"), "run_id": "run-1",
+		"commands": []string{"run.sh"}, "max_uses": 1, "issued_at": T0.Format(time.RFC3339), "expires_at": T0.Add(30 * time.Minute).Format(time.RFC3339), "issued_by": "skgate", "key_id": s.KeyID()}
+}
+
+func J(v any) []byte { b, _ := json.Marshal(v); return b }

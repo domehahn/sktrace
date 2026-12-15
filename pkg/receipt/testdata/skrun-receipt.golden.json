@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "execution_id": "exec-golden",
+  "artifact_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "decision_id": "dec-golden",
+  "authorization_id": "auth-golden",
+  "run_id": "run-golden",
+  "attempt_id": "att-1",
+  "policy_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "isolation_backend": "bubblewrap",
+  "started_at": "2026-12-01T10:00:00Z",
+  "finished_at": "2026-12-01T10:00:02.5Z",
+  "result": "SUCCESS",
+  "exit_code": 0,
+  "timed_out": false,
+  "output_truncated": false,
+  "stdout_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "resource_usage": {
+    "stdout_bytes": 3,
+    "stderr_bytes": 0,
+    "duration_ms": 2500
+  },
+  "denied_actions": [
+    {
+      "type": "network",
+      "value": "evil.example",
+      "reason": "not allowed"
+    }
+  ],
+  "signature": "3aa196bd8fac6537917c7c68f0dc24ea82a1c79ace1e65db1129b2b99d5b7b82a159ce5d491c77c2b3287884a70fc71c7e613ffad6d087f67a66ba38562a040a",
+  "signature_algorithm": "ed25519"
+}
