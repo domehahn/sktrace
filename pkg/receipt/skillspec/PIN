@@ -1,0 +1,15 @@
+Copied verbatim from github.com/domehahn/skillspec, commit 6713047df41222b6620512c28211b56ab9844d00 (branch claude/project-thread-pkcvpa).
+
+  schemas/skrun-receipt-v2.schema.json -> pkg/receipt/skillspec/skrun-receipt-v2.schema.json
+      sha256 36406eb6cf733c83e93878ea9f8c38b7448937b774c2891bf8fbbb52f92d465a
+  schemas/dsse-envelope.schema.json    -> pkg/receipt/testdata/skillspec/dsse-envelope.schema.json
+      sha256 de702f0c80e7e1c037e74d22edf3a66178701a74c93e63c75a42f5a5332a3c3f
+  examples/skrun-receipt-v2.json       -> pkg/receipt/testdata/skillspec/skrun-receipt-v2.json
+      sha256 ecd001f85dd5e24f2b36d9336e4f1e26909b5ca080f463e8a58f212d99a1f4eb
+  examples/skrun-receipt-v2.dsse.json  -> pkg/receipt/testdata/skillspec/skrun-receipt-v2.dsse.json
+      sha256 7afd3873adf4359d8b7a9b202df931f6548278e8adbcdbd8931a9e1777129633
+      (signed by skillspec's PUBLISHED example key, derived from a public string: never trust it outside tests)
+
+The receipt v2 schema is embedded into the binary (pkg/receipt/schema.go); the embedded bytes are checked against the sha256 above before
+they are compiled. The DSSE envelope schema is used by the tests only (the envelope rules are enforced in code exactly as skrun does), and TestVendoredSkillspecPin checks every file. Do not edit: re-copy from skillspec and update the commit and digests together
+when the contract changes.

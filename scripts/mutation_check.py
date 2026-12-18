@@ -75,6 +75,34 @@ M = [
     ("chain: decision/authorization artifact mismatch", "pkg/chain/chain.go", "if auth.ArtifactDigest != dec.ArtifactDigest {", "if false {", "./pkg/chain"),
     ("chain: environment mismatch", "pkg/chain/chain.go", "if auth.Environment != dec.Environment {", "if false {", "./pkg/chain"),
     ("chain: self-reported spans count as receipts", "pkg/chain/chain.go", "		if sp.Source == trace.SourceReceipt {\n			receipts = append(receipts, sp)", "		if true {\n			receipts = append(receipts, sp)", "./pkg/chain"),
+    # receipt v2 (skrun VerifyV2 parity + skillspec schema)
+    ("receipt v2: payloadType not checked", "pkg/receipt/v2.go", "if env.PayloadType != PayloadTypeV2 {", "if false {", "./pkg/receipt"),
+    ("receipt v2: more than one signature accepted", "pkg/receipt/v2.go", "if len(env.Signatures) != 1 {", "if len(env.Signatures) < 1 {", "./pkg/receipt"),
+    ("receipt v2: key not selected by keyid", "pkg/receipt/v2.go", "if keys[i].KeyID == s.KeyID {", "if true {", "./pkg/receipt"),
+    ("receipt v2: signature not verified", "pkg/receipt/v2.go", "if !ed25519.Verify(key.Public, PAEV2(raw), sig) {", "if false {", "./pkg/receipt"),
+    ("receipt v2: key_id not bound to keyid", "pkg/receipt/v2.go", "if r.KeyID != s.KeyID {", "if false {", "./pkg/receipt"),
+    ("receipt v2: duplicate payload members accepted", "pkg/receipt/v2.go", "if err := rejectDuplicateMembers(raw); err != nil {", "if err := rejectDuplicateMembers(raw); err != nil && false {", "./pkg/receipt"),
+    ("receipt v2: skillspec schema not applied", "pkg/receipt/v2.go", "if err := ValidateV2Schema(raw); err != nil {", "if err := ValidateV2Schema(raw); err != nil && false {", "./pkg/receipt"),
+    ("receipt v2: key window ignored", "pkg/receipt/v2.go", "if !key.ActiveAt(fin) {", "if !key.ActiveAt(fin) && false {", "./pkg/receipt"),
+    ("receipt: revoked keys vouch for v1", "pkg/receipt/v2.go", "		if k.ActiveAt(t) {\n			out = append(out, k.Public)", "		if true {\n			out = append(out, k.Public)", "./pkg/receipt"),
+    ("receipt: key set key_id not bound", "pkg/receipt/v2.go", "if want := KeyIDOf(vk.Public); k.KeyID != want {", "if want := KeyIDOf(vk.Public); false && k.KeyID != want {", "./pkg/receipt"),
+    # ingest v2
+    ("ingest v2: evaluation receipts accepted", "pkg/ingest/ingest.go", "	if r.Mode != \"\" {\n		return nil, fmt.Errorf(\"receipt mode", "	if false {\n		return nil, fmt.Errorf(\"receipt mode", "./pkg/ingest"),
+    ("ingest v2: caller replaces the signed traceparent", "pkg/ingest/ingest.go", "if o.TraceParent != \"\" && o.TraceParent != r.TraceParent {", "if false {", "./pkg/ingest"),
+    ("ingest v1: cut-over ignored", "pkg/ingest/ingest.go", "if !o.V1NotAfter.IsZero() && r.FinishedAt.After(o.V1NotAfter) {", "if false {", "./pkg/ingest"),
+    # chain v2 / consumption / revocation
+    ("chain: receipt package digest not compared", "pkg/chain/chain.go", "if sp.PackageDigest != \"\" && sp.PackageDigest != admission(l) {", "if false {", "./pkg/chain"),
+    ("chain: receipt tenant not compared", "pkg/chain/chain.go", "if sp.Tenant != \"\" && sp.Tenant != want {", "if false {", "./pkg/chain"),
+    ("chain: receipt environment not compared", "pkg/chain/chain.go", "if sp.Environment != \"\" && sp.Environment != l.Environment {", "if false {", "./pkg/chain"),
+    ("chain: missing consumption ignored", "pkg/chain/chain.go", "if missingConsumption && requireConsumption {", "if missingConsumption && requireConsumption && false {", "./pkg/chain"),
+    ("chain: consumption after run start accepted", "pkg/chain/chain.go", "} else if sp.StartTime.Add(ClockSkew).Before(at) {", "} else if sp.StartTime.Add(ClockSkew).Before(at) && false {", "./pkg/chain"),
+    ("chain: run after revocation not flagged", "pkg/chain/chain.go", "m := inForce(sp.StartTime, false)", "m := map[string]rec{}", "./pkg/chain"),
+    ("chain: revocation scope ignored", "pkg/chain/chain.go", "if ids[ev.Identifier] && applies(ev.Environment, env) && applies(ev.Tenant, tenant) {", "if ids[ev.Identifier] && (applies(ev.Environment, env) && applies(ev.Tenant, tenant) || true) {", "./pkg/chain"),
+    # revocation feed
+    ("revocations: refused page recorded", "pkg/revocations/revocations.go", "		if err != nil {\n			return zero, zero, revfeed.Feed{}, \"\", \"\", err\n		}\n		raw, _ :=", "		if false {\n			return zero, zero, revfeed.Feed{}, \"\", \"\", err\n		}\n		raw, _ :=", "./pkg/revocations"),
+    ("revocations: inactive decision key used", "pkg/revocations/revocations.go", "if !k.ActiveAt(now) {", "if false {", "./pkg/revocations"),
+    ("revocations: token over plain http", "pkg/revocations/revocations.go", "if c.Token != \"\" && u.Scheme != \"https\" && !loopback(u.Hostname()) {", "if false {", "./pkg/revocations"),
+    ("store: stale feed state extended", "pkg/store/store.go", "if hs, hh := s.revocationHead(gateID); hs != fromSeq || hh != fromHash {", "if hs, hh := s.revocationHead(gateID); false && (hs != fromSeq || hh != fromHash) {", "./pkg/revocations"),
     # OTLP
     ("otlp: redirects followed", "pkg/otlp/otlp.go", "return http.ErrUseLastResponse", "return nil", "./pkg/otlp"),
     ("otlp: bearer over plain http", "pkg/otlp/otlp.go", 'if bearer != "" && !loopback(u.Hostname()) {', "if false {", "./pkg/otlp"),
@@ -86,6 +114,8 @@ M = [
     ("cmd: incomplete chain exits 0", "cmd/sktrace/main.go", "if !r.Complete {", "if false {", "./cmd/sktrace"),
     ("cmd: failing command reported as success", "cmd/sktrace/main.go", "	if exit != 0 {\n		return exit, nil\n	}", "	if false {\n		return exit, nil\n	}", "./cmd/sktrace"),
     ("cmd: empty token env accepted", "cmd/sktrace/main.go", 'if token = os.Getenv(*tokenEnv); token == "" {', "if token = os.Getenv(*tokenEnv); false {", "./cmd/sktrace"),
+    ("cmd: receipt contradicting the decision stored", "cmd/sktrace/main.go", "if p := chain.CheckAgainstStore(s, span); len(p) > 0 {", "if p := chain.CheckAgainstStore(s, span); len(p) > 0 && false {", "./cmd/sktrace"),
+    ("cmd: spool refusals exit 0", "cmd/sktrace/main.go", "if refused > 0 {", "if false {", "./cmd/sktrace"),
     ("cmd: half a pinned head accepted", "cmd/sktrace/main.go", 'if (*seq == "") != (*hash == "") {', "if false {", "./cmd/sktrace"),
 ]
 

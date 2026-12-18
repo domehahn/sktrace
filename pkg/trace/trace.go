@@ -40,12 +40,14 @@ type Correlation struct {
 	AuthorizationID string `json:"authorization_id,omitempty"`
 	RunID           string `json:"run_id,omitempty"`
 	AttemptID       string `json:"attempt_id,omitempty"`
-	// ArtifactDigest is the tree digest of what ran (receipt.artifact_digest).
+	// ArtifactDigest is the tree digest of what ran (v1 receipt.artifact_digest, v2 receipt.tree_digest).
 	ArtifactDigest string `json:"artifact_digest,omitempty"`
-	PolicyDigest   string `json:"policy_digest,omitempty"`
-	Environment    string `json:"environment,omitempty"`
-	Tenant         string `json:"tenant,omitempty"`
-	// ReceiptDigest is sha256 over the signed receipt's canonical bytes.
+	// PackageDigest is the admission (package archive) digest; signed in a v2 receipt, absent for v1.
+	PackageDigest string `json:"package_digest,omitempty"`
+	PolicyDigest  string `json:"policy_digest,omitempty"`
+	Environment   string `json:"environment,omitempty"`
+	Tenant        string `json:"tenant,omitempty"`
+	// ReceiptDigest is sha256 over the signed receipt's canonical bytes (v1) or over the signed DSSE payload bytes (v2).
 	ReceiptDigest string `json:"receipt_digest,omitempty"`
 	Aborted       string `json:"aborted,omitempty"`
 }
