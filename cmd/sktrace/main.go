@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,11 +21,12 @@ import (
 	"github.com/domehahn/sktrace/pkg/ingest"
 	"github.com/domehahn/sktrace/pkg/otlp"
 	"github.com/domehahn/sktrace/pkg/receipt"
+	"github.com/domehahn/sktrace/pkg/revocations"
 	"github.com/domehahn/sktrace/pkg/store"
 	"github.com/domehahn/sktrace/pkg/trace"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 // Exit codes: 0 ok, 1 error, 2 the answer is "no" (incomplete or broken chain, verification failed).
 const (
@@ -39,14 +41,18 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func usage(w io.Writer) {
 	fmt.Fprintln(w, `sktrace - trace store for the skill lifecycle (prototype; see README for maturity)
 
-Evidence (verified before it is stored):
-  sktrace ingest receipt       --file <receipt.json> --keys <skrun receipt public keys> [--trace-parent <w3c>] [--db <file>]
+Evidence (verified before it is stored; key files: hex public keys, one per line, or a JSON key set {"keys":[{key_id,public_key_hex,not_before,not_after,revoked}]}):
+  sktrace ingest receipt       --file <receipt.json (v2 DSSE or v1)> --keys <skrun receipt keys> [--trace-parent <w3c>] [--v1-not-after <RFC3339>] [--db <file>]
+  sktrace ingest spool         --dir <receipt spool directory>       --keys <skrun receipt keys> [--v1-not-after <RFC3339>] [--db <file>]
   sktrace ingest decision      --file <skgate decision envelope.json>      --keys <skgate public keys> [--db <file>]
   sktrace ingest authorization --file <skgate authorization envelope.json> --keys <skgate public keys> [--db <file>]
+  sktrace ingest consumption   --file <skgate consumption envelope.json>   --keys <skgate public keys> [--db <file>]
+  sktrace ingest revocations   --file <signed feed page or feed answer>    --keys <skgate decision keys> --gate-id <id> [--require-production] [--nonce n] [--db <file>]
+  sktrace sync revocations     --url <skgate base URL> [--token-env VAR]   --keys <skgate decision keys> --gate-id <id> [--require-production] [--db <file>]
 
 Query:
   sktrace query  [--skill d] [--decision-id i] [--authorization-id i] [--run-id i] [--attempt-id i] [--package-digest d] [--verified-only] [--db <file>]
-  sktrace chain  (--authorization-id i | --decision-id i | --run-id i) [--db <file>]     exit 2 when a link is missing or inconsistent
+  sktrace chain  (--authorization-id i | --decision-id i | --run-id i) [--require-consumption] [--db <file>]   exit 2 when a link is missing or inconsistent
   sktrace verify [--db <file>] [--head-seq N --head-hash H]                              exit 2 when the hash chain is broken
   sktrace export (--otlp-endpoint <url> [--token-env VAR] | --out <file>) [query filters] [--verified-only] [--db <file>]
 
@@ -83,6 +89,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		code, err = cmdRecord(args[1:], stdout, stderr)
 	case "ingest":
 		code, err = cmdIngest(args[1:], stdout)
+	case "sync":
+		code, err = cmdSync(args[1:], stdout)
 	case "query":
 		code, err = cmdQuery(args[1:], stdout)
 	case "chain":
@@ -194,27 +202,44 @@ func readInput(path string) ([]byte, error) {
 
 func cmdIngest(args []string, stdout io.Writer) (int, error) {
 	if len(args) == 0 {
-		return exitErr, errors.New("usage: sktrace ingest receipt|decision|authorization --file F --keys K")
+		return exitErr, errors.New("usage: sktrace ingest receipt|spool|decision|authorization|consumption|revocations --file F --keys K")
 	}
 	kind := args[0]
 	f := fset("ingest " + kind)
 	file := f.String("file", "", "input file")
-	keysFile := f.String("keys", "", "trusted public keys (hex, one per line)")
-	tp := f.String("trace-parent", "", "W3C traceparent of the run")
+	dir := f.String("dir", "", "receipt spool directory (ingest spool)")
+	keysFile := f.String("keys", "", "trusted public keys (hex, one per line, or a JSON key set)")
+	tp := f.String("trace-parent", "", "W3C traceparent of the run (v1; a v2 receipt signs its own)")
+	v1NotAfter := f.String("v1-not-after", "", "v2 cut-over (RFC 3339): refuse v1 receipts that finished after it")
+	gateID := f.String("gate-id", "", "skgate gate id (revocations)")
+	requireProd := f.Bool("require-production", false, "refuse a revocation feed of a non-production gate")
+	nonce := f.String("nonce", "", "nonce the feed page must answer (revocations)")
 	db := f.String("db", defaultDB(), "trace store")
 	if err := f.Parse(args[1:]); err != nil {
 		return exitErr, err
 	}
-	if *file == "" || *keysFile == "" {
+	if kind == "spool" {
+		if *dir == "" || *keysFile == "" {
+			return exitErr, errors.New("--dir and --keys are required: nothing is ingested without a trusted key")
+		}
+	} else if *file == "" || *keysFile == "" {
 		return exitErr, errors.New("--file and --keys are required: nothing is ingested without a trusted key")
 	}
-	keys, err := receipt.LoadKeys(*keysFile)
+	keySet, err := receipt.LoadKeySet(*keysFile)
 	if err != nil {
 		return exitErr, err
 	}
-	raw, err := readInput(*file)
-	if err != nil {
-		return exitErr, err
+	opts := ingest.Options{TraceParent: *tp}
+	if *v1NotAfter != "" {
+		if opts.V1NotAfter, err = time.Parse(time.RFC3339, *v1NotAfter); err != nil {
+			return exitErr, errors.New("--v1-not-after must be RFC 3339")
+		}
+	}
+	var raw []byte
+	if kind != "spool" {
+		if raw, err = readInput(*file); err != nil {
+			return exitErr, err
+		}
 	}
 	s, err := store.Open(*db)
 	if err != nil {
@@ -222,31 +247,176 @@ func cmdIngest(args []string, stdout io.Writer) (int, error) {
 	}
 	switch kind {
 	case "receipt":
-		span, err := ingest.Receipt(raw, keys, ingest.Options{TraceParent: *tp})
+		span, err := ingestReceipt(s, raw, keySet, opts)
 		if err != nil {
-			return exitNo, fmt.Errorf("receipt refused: %w", err)
+			return exitNo, err
 		}
-		if err := s.AppendSpan(span); err != nil {
-			return exitNo, fmt.Errorf("receipt not stored: %w", err)
-		}
-		out, _ := json.MarshalIndent(map[string]any{"ingested": "receipt", "trace_id": span.TraceID, "span_id": span.SpanID, "receipt_digest": span.ReceiptDigest, "duration_ms": span.DurationMs}, "", "  ")
+		out, _ := json.MarshalIndent(map[string]any{"ingested": "receipt", "schema": span.Attributes["receipt.schema"], "trace_id": span.TraceID, "span_id": span.SpanID, "receipt_digest": span.ReceiptDigest, "duration_ms": span.DurationMs}, "", "  ")
 		fmt.Fprintln(stdout, string(out))
-	case "decision", "authorization":
-		pt := gateenv.DecisionPayloadType
-		if kind == "authorization" {
-			pt = gateenv.AuthorizationPayloadType
+	case "spool":
+		return ingestSpool(s, *dir, keySet, opts, stdout)
+	case "revocations":
+		if *gateID == "" {
+			return exitErr, errors.New("--gate-id is required")
 		}
-		link, err := gateenv.Verify(raw, pt, keys, time.Now())
+		res, err := revocations.IngestPage(s, raw, revocations.Options{GateID: *gateID, Keys: keySet, RequireProduction: *requireProd, Nonce: *nonce})
 		if err != nil {
+			return exitNo, fmt.Errorf("revocation feed page refused (nothing recorded): %w", err)
+		}
+		out, _ := json.MarshalIndent(map[string]any{"ingested": "revocations", "result": res}, "", "  ")
+		fmt.Fprintln(stdout, string(out))
+	case "decision", "authorization", "consumption":
+		pt := gateenv.DecisionPayloadType
+		switch kind {
+		case "authorization":
+			pt = gateenv.AuthorizationPayloadType
+		case "consumption":
+			pt = gateenv.ConsumptionPayloadType
+		}
+		// a past statement is checked against the keys that were valid when it was issued (rotation windows), revoked keys never count
+		var pubs []ed25519.PublicKey
+		for _, k := range keySet {
+			if !k.Revoked {
+				pubs = append(pubs, k.Public)
+			}
+		}
+		link, err := gateenv.Verify(raw, pt, pubs, time.Now())
+		if err != nil {
+			return exitNo, fmt.Errorf("%s refused: %w", kind, err)
+		}
+		if err := signerActiveAt(keySet, link.SignerKeyID, link.IssuedAt); err != nil {
 			return exitNo, fmt.Errorf("%s refused: %w", kind, err)
 		}
 		if err := s.AppendLink(link); err != nil {
 			return exitNo, fmt.Errorf("%s not stored: %w", kind, err)
 		}
-		out, _ := json.MarshalIndent(map[string]any{"ingested": kind, "decision_id": link.DecisionID, "authorization_id": link.AuthorizationID, "payload_digest": link.PayloadDigest}, "", "  ")
+		out, _ := json.MarshalIndent(map[string]any{"ingested": kind, "decision_id": link.DecisionID, "authorization_id": link.AuthorizationID, "attempt_id": link.AttemptID, "payload_digest": link.PayloadDigest}, "", "  ")
 		fmt.Fprintln(stdout, string(out))
 	default:
 		return exitErr, fmt.Errorf("unknown ingest kind %q", kind)
+	}
+	return exitOK, nil
+}
+
+// signerActiveAt requires the key that signed a skgate statement to be inside its validity window when the statement was issued.
+func signerActiveAt(keys []receipt.VerifyKey, keyID, issuedAt string) error {
+	at, err := time.Parse(time.RFC3339, issuedAt)
+	if err != nil {
+		return errors.New("issued_at is invalid")
+	}
+	for _, k := range keys {
+		if k.KeyID == keyID {
+			if !k.ActiveAt(at) {
+				return errors.New("the signing key was revoked or outside its validity window when the statement was issued")
+			}
+			return nil
+		}
+	}
+	return errors.New("the signing key is not in the key set")
+}
+
+// ingestReceipt verifies a receipt (v2 or v1), refuses one that contradicts a recorded decision or authorization it names (decision id, tree
+// and package digest, environment, tenant, run), and stores its span.
+func ingestReceipt(s *store.Store, raw []byte, keys []receipt.VerifyKey, o ingest.Options) (*trace.Span, error) {
+	span, err := ingest.AnyReceipt(raw, keys, o)
+	if err != nil {
+		return nil, fmt.Errorf("receipt refused: %w", err)
+	}
+	if p := chain.CheckAgainstStore(s, span); len(p) > 0 {
+		return nil, fmt.Errorf("receipt refused: it contradicts recorded skgate statements: %s", strings.Join(p, "; "))
+	}
+	if err := s.AppendSpan(span); err != nil {
+		return nil, fmt.Errorf("receipt not stored: %w", err)
+	}
+	return span, nil
+}
+
+// ingestSpool ingests every regular *.json file of a receipt spool directory (not recursive, in name order). Receipts already recorded are
+// skipped; files are never moved or deleted. Exit 2 when any receipt was refused.
+func ingestSpool(s *store.Store, dir string, keys []receipt.VerifyKey, o ingest.Options, stdout io.Writer) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return exitErr, err
+	}
+	type item struct {
+		File   string `json:"file"`
+		Status string `json:"status"`
+		Error  string `json:"error,omitempty"`
+		Digest string `json:"receipt_digest,omitempty"`
+	}
+	var items []item
+	refused := 0
+	for _, de := range entries {
+		if !de.Type().IsRegular() || !strings.HasSuffix(de.Name(), ".json") {
+			continue
+		}
+		it := item{File: de.Name()}
+		raw, err := readInput(filepath.Join(dir, de.Name()))
+		var span *trace.Span
+		if err == nil {
+			span, err = ingestReceipt(s, raw, keys, o)
+		}
+		switch {
+		case err == nil:
+			it.Status, it.Digest = "ingested", span.ReceiptDigest
+		case errors.Is(err, store.ErrDuplicate):
+			it.Status = "already recorded"
+		default:
+			it.Status, it.Error = "refused", err.Error()
+			refused++
+		}
+		items = append(items, it)
+	}
+	if items == nil {
+		items = []item{}
+	}
+	out, _ := json.MarshalIndent(map[string]any{"spool": dir, "receipts": items, "refused": refused}, "", "  ")
+	fmt.Fprintln(stdout, string(out))
+	if refused > 0 {
+		return exitNo, fmt.Errorf("%d receipt(s) in the spool were refused", refused)
+	}
+	return exitOK, nil
+}
+
+func cmdSync(args []string, stdout io.Writer) (int, error) {
+	if len(args) == 0 || args[0] != "revocations" {
+		return exitErr, errors.New("usage: sktrace sync revocations --url U --keys K --gate-id G [--token-env VAR] [--require-production]")
+	}
+	f := fset("sync revocations")
+	base := f.String("url", "", "skgate base URL")
+	tokenEnv := f.String("token-env", "", "env var holding the skgate bearer token")
+	keysFile := f.String("keys", "", "skgate decision public keys")
+	gateID := f.String("gate-id", "", "skgate gate id")
+	requireProd := f.Bool("require-production", false, "refuse the feed of a non-production gate")
+	db := f.String("db", defaultDB(), "trace store")
+	if err := f.Parse(args[1:]); err != nil {
+		return exitErr, err
+	}
+	if *base == "" || *keysFile == "" || *gateID == "" {
+		return exitErr, errors.New("--url, --keys and --gate-id are required")
+	}
+	keys, err := receipt.LoadKeySet(*keysFile)
+	if err != nil {
+		return exitErr, err
+	}
+	token := ""
+	if *tokenEnv != "" {
+		token = os.Getenv(*tokenEnv)
+		if token == "" {
+			return exitErr, fmt.Errorf("environment variable %s is empty", *tokenEnv)
+		}
+	}
+	s, err := store.Open(*db)
+	if err != nil {
+		return exitErr, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	res, err := revocations.Client{BaseURL: *base, Token: token}.Sync(ctx, s, revocations.Options{GateID: *gateID, Keys: keys, RequireProduction: *requireProd})
+	out, _ := json.MarshalIndent(map[string]any{"synced": "revocations", "pages": res}, "", "  ")
+	fmt.Fprintln(stdout, string(out))
+	if err != nil {
+		return exitNo, fmt.Errorf("revocation feed sync stopped (pages recorded before the error were verified): %w", err)
 	}
 	return exitOK, nil
 }
@@ -309,6 +479,7 @@ func cmdChain(args []string, stdout io.Writer) (int, error) {
 	f.StringVar(&sel.AuthorizationID, "authorization-id", "", "")
 	f.StringVar(&sel.DecisionID, "decision-id", "", "")
 	f.StringVar(&sel.RunID, "run-id", "", "")
+	f.BoolVar(&sel.RequireConsumption, "require-consumption", false, "require skgate's signed consumption of every attempt")
 	db := f.String("db", defaultDB(), "trace store")
 	if err := f.Parse(args); err != nil {
 		return exitErr, err

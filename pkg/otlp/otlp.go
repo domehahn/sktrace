@@ -108,7 +108,7 @@ func Build(spans []*trace.Span, version string) (*Request, error) {
 		for k, v := range s.Attributes {
 			attrs["sktrace.attr."+k] = v
 		}
-		for k, v := range map[string]string{"skill.digest": s.SkillDigest, "skill.artifact_digest": s.ArtifactDigest, "skgate.decision_id": s.DecisionID,
+		for k, v := range map[string]string{"skill.digest": s.SkillDigest, "skill.artifact_digest": s.ArtifactDigest, "skill.package_digest": s.PackageDigest, "skgate.decision_id": s.DecisionID,
 			"skgate.authorization_id": s.AuthorizationID, "skrun.run_id": s.RunID, "skrun.attempt_id": s.AttemptID, "skrun.policy_digest": s.PolicyDigest,
 			"skrun.receipt_digest": s.ReceiptDigest, "skrun.aborted": s.Aborted, "deployment.environment": s.Environment, "tenant.id": s.Tenant} {
 			if v != "" {

@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://skillspec.dev/schemas/skrun-receipt-v2.schema.json",
+  "title": "SkrunReceiptV2",
+  "description": "Payload of a signed skrun execution receipt, version 2 (decision D2, docs/decisions.md). It travels ONLY inside a DSSE envelope (dsse-envelope.schema.json) with payloadType application/vnd.skrun.receipt.v2+json, signed by a key of purpose receipt-signer. The receipt states what skrun observed; it carries digests of the output, never the output itself.",
+  "type": "object",
+  "required": [
+    "schema_version", "execution_id", "key_id", "package_digest", "tree_digest", "decision_id", "environment", "tenant", "trace_parent",
+    "policy_digest", "isolation_backend", "started_at", "finished_at", "result", "exit_code", "timed_out", "output_truncated", "denied_actions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "skrun.receipt/v2" },
+    "execution_id": {
+      "type": "string",
+      "description": "Unique id of this execution, chosen by skrun (at least 128 random bits).",
+      "pattern": "^[A-Za-z0-9._:-]{16,128}$"
+    },
+    "key_id": {
+      "type": "string",
+      "description": "Id of the receipt key. MUST equal the keyid of the DSSE signature; a verifier refuses a receipt where they differ.",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "package_digest": {
+      "$ref": "#/$defs/digest",
+      "description": "sha256:<hex> of the package archive bytes (the admission digest: evidence subject, key of revocation, quarantine and status at skgate)."
+    },
+    "tree_digest": {
+      "$ref": "#/$defs/digest",
+      "description": "Tree digest (docs/tree-digest.md) of the directory skrun executed, recomputed by skrun on its read-only snapshot. Equals the decision's artifact_digest."
+    },
+    "decision_id": { "$ref": "#/$defs/id", "description": "The skgate decision that admitted package_digest for environment." },
+    "authorization_id": { "$ref": "#/$defs/id", "description": "The single-use skgate execution authorization consumed for this run. Required in production mode." },
+    "run_id": { "$ref": "#/$defs/id" },
+    "attempt_id": { "$ref": "#/$defs/id" },
+    "environment": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "description": "The environment the decision and authorization are bound to." },
+    "tenant": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$", "description": "The tenant the decision and authorization are bound to (\"default\" in a single-tenant deployment)." },
+    "trace_parent": {
+      "type": "string",
+      "description": "W3C Trace Context traceparent of the run. skrun propagates the one it received; when none was given it starts a new trace, so every receipt joins a trace.",
+      "pattern": "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$"
+    },
+    "policy_digest": { "$ref": "#/$defs/digest", "description": "Digest of the runtime policy skrun enforced (runtime_policy of the decision)." },
+    "isolation_backend": { "type": "string", "minLength": 1, "maxLength": 64, "examples": ["bubblewrap", "sandbox-exec"] },
+    "mode": {
+      "const": "evaluation",
+      "description": "Present only for `skrun exec --evaluation`. A receipt with a mode is NEVER proof of a production execution; absent means production."
+    },
+    "evaluation_authorization_id": { "$ref": "#/$defs/id" },
+    "evaluation_authorization_digest": { "$ref": "#/$defs/digest" },
+    "started_at": { "$ref": "#/$defs/time" },
+    "finished_at": { "$ref": "#/$defs/time" },
+    "aborted_at": { "$ref": "#/$defs/time", "description": "When skrun stopped the run from outside (revocation, quarantine or a failed re-check at skgate). Present exactly when result is ABORTED." },
+    "abort_reason": {
+      "type": "string",
+      "enum": ["revoked", "quarantined", "recheck_failed", "recheck_unavailable", "signal"],
+      "description": "Why the run was aborted. A fixed vocabulary, never free text."
+    },
+    "result": {
+      "type": "string",
+      "enum": ["SUCCESS", "FAILED", "TIMED_OUT", "ABORTED", "DENIED"],
+      "description": "SUCCESS: exit 0. FAILED: non-zero exit or start failure. TIMED_OUT: the policy timeout ended it. ABORTED: stopped from outside (aborted_at). DENIED: skrun refused to start it (exit_code -1)."
+    },
+    "exit_code": { "type": "integer", "minimum": -1, "maximum": 255, "description": "Process exit status; -1 when no process exit status exists (never started, killed by signal)." },
+    "timed_out": { "type": "boolean" },
+    "output_truncated": { "type": "boolean" },
+    "stdout_digest": { "$ref": "#/$defs/digest" },
+    "stderr_digest": { "$ref": "#/$defs/digest" },
+    "resource_usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["duration_ms"],
+      "properties": {
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "stdout_bytes": { "type": "integer", "minimum": 0 },
+        "stderr_bytes": { "type": "integer", "minimum": 0 },
+        "cpu_ms": { "type": "integer", "minimum": 0 },
+        "peak_memory_kb": { "type": "integer", "minimum": 0 },
+        "peak_pids": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "denied_actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "value", "reason"],
+        "properties": {
+          "type": { "type": "string", "maxLength": 64 },
+          "value": { "type": "string", "maxLength": 1024 },
+          "reason": { "type": "string", "maxLength": 256 }
+        }
+      }
+    },
+    "workload_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host_id": { "type": "string", "maxLength": 256 },
+        "binary_version": { "type": "string", "maxLength": 128 },
+        "platform": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "executable_sha256": { "$ref": "#/$defs/digest" }
+  },
+  "allOf": [
+    {
+      "description": "ABORTED and aborted_at/abort_reason go together.",
+      "if": { "properties": { "result": { "const": "ABORTED" } } },
+      "then": { "required": ["aborted_at", "abort_reason"] },
+      "else": { "not": { "anyOf": [ { "required": ["aborted_at"] }, { "required": ["abort_reason"] } ] } }
+    },
+    {
+      "description": "TIMED_OUT and timed_out go together.",
+      "if": { "properties": { "result": { "const": "TIMED_OUT" } } },
+      "then": { "properties": { "timed_out": { "const": true } } },
+      "else": { "properties": { "timed_out": { "const": false } } }
+    },
+    {
+      "description": "SUCCESS means exit 0.",
+      "if": { "properties": { "result": { "const": "SUCCESS" } } },
+      "then": { "properties": { "exit_code": { "const": 0 } } }
+    },
+    {
+      "description": "Evaluation receipts name their evaluation authorization; production receipts name their execution authorization.",
+      "if": { "required": ["mode"] },
+      "then": { "required": ["evaluation_authorization_id", "evaluation_authorization_digest"] },
+      "else": { "required": ["authorization_id"], "not": { "anyOf": [ { "required": ["evaluation_authorization_id"] }, { "required": ["evaluation_authorization_digest"] } ] } }
+    }
+  ],
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
+    "time": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$", "description": "RFC 3339, UTC (Z)." }
+  }
+}

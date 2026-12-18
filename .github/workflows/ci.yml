@@ -9,11 +9,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # skgate pkg/revfeed is pinned by pseudo-version (commit c6fcb7d3) and fetched directly; go.sum pins its content
+      GOPRIVATE: github.com/domehahn/skgate
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-go@v5
       with:
-        go-version: '1.23'
+        go-version-file: go.mod
     - name: Run Tests
       run: go test -race -count=1 ./...
     - name: Build

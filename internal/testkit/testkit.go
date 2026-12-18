@@ -81,3 +81,55 @@ func (s *Signer) AuthorizationPayload() map[string]any {
 }
 
 func J(v any) []byte { b, _ := json.Marshal(v); return b }
+
+// TraceParent is the W3C traceparent of the standard v2 run.
+const TraceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+// AttemptID is the attempt of the standard v2 run (skrun attempt ids are 16-128 characters).
+const AttemptID = "attempt-0123456789abcdef"
+
+// ReceiptV2 returns a valid v2 payload (key_id set to s) for the standard run: decision dec-1, authorization auth-1, run run-1, tree digest
+// Digest("a"), package digest Digest("d"), environment prod, tenant default.
+func (s *Signer) ReceiptV2() receipt.ReceiptV2 {
+	return receipt.ReceiptV2{
+		SchemaVersion: receipt.SchemaVersionV2, ExecutionID: "exec-0123456789abcdef", KeyID: s.KeyID(), PackageDigest: Digest("d"), TreeDigest: Digest("a"),
+		DecisionID: "dec-1", AuthorizationID: "auth-1", RunID: "run-1", AttemptID: AttemptID, Environment: "prod", Tenant: "default",
+		TraceParent: TraceParent, PolicyDigest: Digest("b"), IsolationBackend: "linux-bubblewrap",
+		StartedAt: receipt.FormatTime(T0.Add(time.Minute)), FinishedAt: receipt.FormatTime(T0.Add(time.Minute + 2500*time.Millisecond)),
+		Result: receipt.ResultSuccess, StdoutDigest: Digest("e"), StderrDigest: Digest("f"),
+		ResourceUsage: &receipt.ResourceUsageV2{DurationMS: 2500}, DeniedActions: []receipt.DeniedAction{},
+		WorkloadIdentity: &receipt.WorkloadIdentityV2{HostID: "runner-a", BinaryVersion: "skrun test", Platform: "linux/amd64"},
+	}
+}
+
+// SignPayloadV2 signs raw payload bytes as a v2 receipt envelope with the given keyid (no validation: tests build invalid receipts with it).
+func (s *Signer) SignPayloadV2(payload []byte, keyID string) []byte {
+	sig := ed25519.Sign(s.Priv, receipt.PAEV2(payload))
+	b, _ := json.Marshal(receipt.Envelope{PayloadType: receipt.PayloadTypeV2, Payload: base64.StdEncoding.EncodeToString(payload),
+		Signatures: []receipt.EnvelopeSig{{KeyID: keyID, Sig: base64.StdEncoding.EncodeToString(sig)}}})
+	return b
+}
+
+// SignReceiptV2 signs r exactly like skrun's receipt.SignV2 (json.Marshal of the struct, DSSE over PAE, keyid = key_id).
+func (s *Signer) SignReceiptV2(r receipt.ReceiptV2) []byte {
+	p, _ := json.Marshal(r)
+	return s.SignPayloadV2(p, r.KeyID)
+}
+
+// VerifyKey is s as a trusted receipt key without a window.
+func (s *Signer) VerifyKey() receipt.VerifyKey {
+	return receipt.VerifyKey{KeyID: s.KeyID(), Public: s.Pub}
+}
+
+// ConsumptionPayload is skgate's signed consumption of the standard run's attempt.
+func (s *Signer) ConsumptionPayload() map[string]any {
+	return map[string]any{"schema_version": "skgate.consumption/v1", "authorization_id": "auth-1", "decision_id": "dec-1", "run_id": "run-1",
+		"attempt_id": AttemptID, "artifact_digest": Digest("d"), "environment": "prod", "use_number": 1, "max_uses": 1, "replay": false,
+		"consumed_at": T0.Add(30 * time.Second).Format(time.RFC3339), "issued_at": T0.Add(30 * time.Second).Format(time.RFC3339), "issued_by": "skgate", "key_id": s.KeyID()}
+}
+
+// SignerFromSeed is a signer with a fixed key (for published example keys only).
+func SignerFromSeed(seed []byte) *Signer {
+	priv := ed25519.NewKeyFromSeed(seed)
+	return &Signer{Priv: priv, Pub: priv.Public().(ed25519.PublicKey)}
+}
